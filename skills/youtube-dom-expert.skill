@@ -1,0 +1,276 @@
+---
+name: youtube-dom-expert
+description: Expert knowledge of YouTube's current (2025-2026) DOM structure for CSS injection and styling. Use when building custom YouTube interfaces, hiding elements, or modifying the visual appearance of YouTube pages in WKWebView or browser extensions.
+---
+
+# YouTube DOM Structure Expert (2025-2026)
+
+Expert guidance for CSS injection and DOM manipulation on YouTube's current web interface.
+
+## Core DOM Elements (as of January 2026)
+
+### Homepage Grid Structure
+
+```
+ytd-app
+└── ytd-page-manager
+    └── ytd-browse[page-subtype="home"]
+        └── ytd-two-column-browse-results-renderer
+            └── #primary
+                └── ytd-rich-grid-renderer
+                    └── #contents
+                        └── ytd-rich-grid-row
+                            └── #contents
+                                └── ytd-rich-item-renderer
+                                    └── ytd-rich-grid-media
+                                        ├── ytd-thumbnail (thumbnail container)
+                                        │   └── a#thumbnail
+                                        │       └── yt-image (newer image component)
+                                        │           └── img
+                                        └── #details (video metadata)
+                                            ├── #avatar-container
+                                            ├── #meta (title, channel, views)
+```
+
+### Key Element Selectors
+
+#### Video Item Containers
+```css
+/* Homepage video items */
+ytd-rich-item-renderer
+ytd-rich-grid-media
+
+/* Search results */
+ytd-video-renderer
+ytd-video-renderer[is-search]
+ytd-video-renderer[use-search-ui]
+
+/* Sidebar/related videos */
+ytd-compact-video-renderer
+
+/* Watch page suggestions */
+yt-lockup-view-model
+```
+
+#### Thumbnail Elements (CRITICAL - Multiple Layers)
+```css
+/* Container layer */
+ytd-thumbnail
+ytd-thumbnail[size="large"]
+
+/* Image wrapper (newer component) */
+yt-image
+.yt-thumbnail-view-model--medium
+
+/* Actual image */
+ytd-thumbnail img
+yt-image img
+img.yt-img-shadow
+
+/* Thumbnail overlays */
+ytd-thumbnail-overlay-time-status-renderer  /* duration badge */
+ytd-thumbnail-overlay-toggle-button-renderer  /* watch later button */
+ytd-thumbnail-overlay-bottom-panel-renderer
+#hover-overlays.ytd-thumbnail
+```
+
+#### Avatar/Channel Images
+```css
+/* Channel avatars */
+#avatar-container
+#avatar-link
+yt-avatar-shape
+yt-avatar-shape img
+yt-img-shadow.ytd-channel-renderer
+#channel-thumbnail.ytd-video-renderer
+.yt-spec-avatar-shape--avatar-size-medium
+```
+
+#### Shorts Elements
+```css
+/* Shorts shelf on homepage */
+ytd-rich-shelf-renderer[is-shorts]
+ytd-reel-shelf-renderer
+[is-shorts]
+
+/* Individual shorts items */
+ytd-reel-item-renderer
+ytd-shorts
+
+/* Shorts in navigation */
+ytd-mini-guide-entry-renderer[aria-label="Shorts"]
+ytd-guide-entry-renderer[title="Shorts"]
+a[title="Shorts"]
+```
+
+#### Watch Page Structure
+```css
+/* Main content */
+ytd-watch-flexy
+#primary.ytd-watch-flexy
+#player-container
+#above-the-fold
+
+/* Sidebar (recommendations) */
+#secondary
+#related
+ytd-watch-next-secondary-results-renderer
+
+/* Comments */
+ytd-comments#comments
+
+/* Description */
+#description
+#above-the-fold #description
+```
+
+## CSS Injection Patterns
+
+### Hiding ALL Thumbnails (Text-First Mode)
+```css
+/* Hide all thumbnail containers */
+ytd-thumbnail,
+yt-image:not([class*="player"]):not(.ytp-videowall-still-image),
+.yt-thumbnail-view-model--medium,
+ytd-playlist-thumbnail {
+    display: none !important;
+}
+
+/* Also hide avatar images */
+#avatar-container,
+#avatar-link,
+yt-avatar-shape,
+#channel-thumbnail.ytd-video-renderer {
+    display: none !important;
+}
+```
+
+### Show Thumbnail on Hover (Preview Mode)
+```css
+/* Base: hide thumbnails */
+ytd-rich-item-renderer ytd-thumbnail {
+    display: none !important;
+}
+
+/* Show on hover in fixed position */
+ytd-rich-item-renderer:hover ytd-thumbnail {
+    display: block !important;
+    position: fixed !important;
+    right: 20px !important;
+    top: 50% !important;
+    transform: translateY(-50%) !important;
+    width: 280px !important;
+    z-index: 9999 !important;
+    pointer-events: none !important;
+}
+```
+
+### Hiding Shorts
+```css
+/* Complete Shorts removal */
+ytd-rich-shelf-renderer[is-shorts],
+ytd-reel-shelf-renderer,
+ytd-reel-item-renderer,
+[is-shorts],
+ytd-shorts,
+ytd-mini-guide-entry-renderer[aria-label="Shorts"],
+ytd-guide-entry-renderer[title="Shorts"],
+a[title="Shorts"] {
+    display: none !important;
+}
+```
+
+### Clean Watch Page
+```css
+/* Remove sidebar recommendations */
+#secondary,
+#related,
+ytd-watch-next-secondary-results-renderer {
+    display: none !important;
+}
+
+/* Remove comments */
+ytd-comments#comments {
+    display: none !important;
+}
+
+/* Expand video area */
+#primary.ytd-watch-flexy {
+    max-width: 100% !important;
+    margin: 0 auto !important;
+}
+```
+
+### Hide Ads (Non-Video Ads)
+```css
+/* In-feed promotional content */
+ytd-ad-slot-renderer,
+ytd-in-feed-ad-layout-renderer,
+ytd-banner-promo-renderer,
+ytd-brand-video-shelf-renderer,
+ytd-brand-video-singleton-renderer,
+#masthead-ad {
+    display: none !important;
+}
+```
+
+## Important Notes
+
+### Why Thumbnail Hiding is Complex
+YouTube uses multiple layers for thumbnails:
+1. `ytd-thumbnail` - container element
+2. `yt-image` - newer image wrapper (lazy loading)
+3. `img` - actual image element
+4. Various overlays for duration, watch later, etc.
+
+You must target multiple selectors because YouTube A/B tests different rendering approaches.
+
+### SPA Navigation
+YouTube is a Single Page Application. CSS injection must:
+1. Inject at document end
+2. Re-inject after SPA navigation events
+3. Use MutationObserver to detect DOM changes
+
+```javascript
+// Observer for SPA navigation
+var lastUrl = location.href;
+new MutationObserver(function() {
+    if (location.href !== lastUrl) {
+        lastUrl = location.href;
+        // Re-inject CSS here
+    }
+}).observe(document.body, { childList: true, subtree: true });
+```
+
+### Element Specificity
+YouTube's shadow DOM and custom elements require high specificity:
+- Always use `!important`
+- Target specific element types, not just classes
+- Some elements only exist after JavaScript execution
+
+### Page Types
+Different pages have different structures:
+- Home: `ytd-browse[page-subtype="home"]`
+- Subscriptions: `ytd-browse[page-subtype="subscriptions"]`
+- Watch: `ytd-watch-flexy`
+- Search: `ytd-search`
+- Channel: `ytd-browse[page-subtype="channels"]`
+
+## Testing CSS Changes
+
+To test selectors in browser DevTools:
+```javascript
+// Check if elements exist
+document.querySelectorAll('ytd-thumbnail').length
+document.querySelectorAll('yt-image').length
+
+// Test hiding
+document.querySelectorAll('ytd-thumbnail').forEach(el => el.style.display = 'none');
+```
+
+## Version Compatibility Notes
+
+- YouTube frequently updates their DOM structure
+- Selectors working in January 2026 may break in future updates
+- Monitor for broken styles and update selectors as needed
+- Use multiple fallback selectors for critical functionality
