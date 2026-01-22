@@ -84,7 +84,9 @@ public final class WindowManager {
             queue: .main
         ) { [weak self] notification in
             guard let window = notification.object as? NSWindow else { return }
-            self?.saveWindowConfig(window, isMainWindow: isMainWindow)
+            Task { @MainActor in
+                self?.saveWindowConfig(window, isMainWindow: isMainWindow)
+            }
         }
 
         let resizeObserver = NotificationCenter.default.addObserver(
@@ -93,34 +95,30 @@ public final class WindowManager {
             queue: .main
         ) { [weak self] notification in
             guard let window = notification.object as? NSWindow else { return }
-            self?.saveWindowConfig(window, isMainWindow: isMainWindow)
+            Task { @MainActor in
+                self?.saveWindowConfig(window, isMainWindow: isMainWindow)
+            }
         }
 
         windowObservers.append(contentsOf: [moveObserver, resizeObserver])
     }
 
-    nonisolated private func saveWindowConfig(_ window: NSWindow, isMainWindow: Bool) {
-        let frame = window.frame
-        let isFloating = window.level == .floating
-        let isVisible = window.isVisible
+    private func saveWindowConfig(_ window: NSWindow, isMainWindow: Bool) {
+        let config = WindowConfig(
+            frame: CGRect(
+                x: window.frame.origin.x,
+                y: window.frame.origin.y,
+                width: window.frame.width,
+                height: window.frame.height
+            ),
+            isFloating: window.level == .floating,
+            isVisible: window.isVisible
+        )
 
-        Task { @MainActor in
-            let config = WindowConfig(
-                frame: CGRect(
-                    x: frame.origin.x,
-                    y: frame.origin.y,
-                    width: frame.width,
-                    height: frame.height
-                ),
-                isFloating: isFloating,
-                isVisible: isVisible
-            )
-
-            if isMainWindow {
-                AppState.shared.mainWindowConfig = config
-            } else {
-                AppState.shared.miniPlayerConfig = config
-            }
+        if isMainWindow {
+            AppState.shared.mainWindowConfig = config
+        } else {
+            AppState.shared.miniPlayerConfig = config
         }
     }
 }

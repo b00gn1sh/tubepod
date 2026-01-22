@@ -3,7 +3,7 @@ import WebKit
 import Combine
 
 /// Video player view that embeds YouTube videos using the official iframe embed.
-/// ToS compliant: uses youtube-nocookie.com with controls visible.
+/// ToS compliant: uses youtube-nocookie.com with custom Braun-style controls below.
 /// Supports keyboard shortcuts: Space (play/pause), Left/Right arrows (seek 10s).
 public struct VideoPlayerView: View {
     let video: Video?
@@ -16,8 +16,8 @@ public struct VideoPlayerView: View {
 
     @FocusState private var isFocused: Bool
 
-    /// Idle timeout before hiding controls (3 seconds per spec)
-    private let controlsTimeout: TimeInterval = 3.0
+    /// Idle timeout before hiding controls (2 seconds per spec)
+    private let controlsTimeout: TimeInterval = WindowConstants.controlsAutoHide
 
     public init(video: Video?) {
         self.video = video
@@ -26,21 +26,30 @@ public struct VideoPlayerView: View {
     public var body: some View {
         Group {
             if let video = video {
-                ZStack {
-                    YouTubeEmbedView(
-                        videoId: video.id,
-                        isLoading: $isLoading,
-                        playbackService: playbackService
-                    )
+                VStack(spacing: 0) {
+                    // Video area - 16:9 ratio
+                    ZStack {
+                        YouTubeEmbedView(
+                            videoId: video.id,
+                            isLoading: $isLoading,
+                            playbackService: playbackService,
+                            hideNativeControls: true  // Hide YouTube UI
+                        )
 
-                    if isLoading {
-                        loadingOverlay
+                        if isLoading {
+                            loadingOverlay
+                        }
                     }
+                    .frame(height: WindowConstants.videoAreaSize.height)
 
-                    // Controls overlay (fades after inactivity)
-                    if showControls && !isLoading {
-                        controlsOverlay
-                            .transition(.opacity)
+                    // Custom controls below video
+                    if showControls || isHovering {
+                        MinimalControlsView(
+                            playbackService: playbackService,
+                            isVisible: $showControls
+                        )
+                        .frame(height: WindowConstants.controlBarHeight)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                 }
                 .onHover { hovering in
@@ -90,54 +99,6 @@ public struct VideoPlayerView: View {
                 playbackService.play(video: video)
                 showControlsTemporarily()
             }
-        }
-    }
-
-    // MARK: - Controls Overlay
-
-    private var controlsOverlay: some View {
-        VStack {
-            Spacer()
-
-            // Bottom gradient with playback info
-            HStack(spacing: 16) {
-                // Play/pause indicator
-                Image(systemName: playbackService.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(.white)
-
-                // Progress bar
-                GeometryReader { geometry in
-                    ZStack(alignment: .leading) {
-                        // Track
-                        Rectangle()
-                            .fill(Color.white.opacity(0.3))
-                            .frame(height: 4)
-                            .cornerRadius(2)
-
-                        // Progress fill
-                        Rectangle()
-                            .fill(iPodColors.selectionBlue)
-                            .frame(width: geometry.size.width * playbackService.state.progress, height: 4)
-                            .cornerRadius(2)
-                    }
-                }
-                .frame(height: 4)
-
-                // Time display
-                Text(playbackService.state.formattedProgress)
-                    .font(.system(size: 12, weight: .medium).monospacedDigit())
-                    .foregroundStyle(.white)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .background(
-                LinearGradient(
-                    colors: [.black.opacity(0), .black.opacity(0.7)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            )
         }
     }
 
@@ -199,6 +160,7 @@ struct YouTubeEmbedView: NSViewRepresentable {
     let videoId: String
     @Binding var isLoading: Bool
     let playbackService: PlaybackService
+    var hideNativeControls: Bool = false
 
     func makeNSView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
@@ -257,6 +219,9 @@ struct YouTubeEmbedView: NSViewRepresentable {
             isLoading = true
         }
 
+        // Determine controls setting based on hideNativeControls flag
+        let controlsValue = hideNativeControls ? "0" : "1"
+
         // Create HTML page with YouTube IFrame API
         let html = """
         <!DOCTYPE html>
@@ -284,9 +249,13 @@ struct YouTubeEmbedView: NSViewRepresentable {
                         playerVars: {
                             'autoplay': 1,
                             'playsinline': 1,
-                            'controls': 1,
+                            'controls': \(controlsValue),
+                            'fs': 0,
+                            'disablekb': 1,
                             'modestbranding': 1,
                             'rel': 0,
+                            'showinfo': 0,
+                            'iv_load_policy': 3,
                             'enablejsapi': 1,
                             'origin': 'https://www.youtube-nocookie.com'
                         },

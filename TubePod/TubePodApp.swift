@@ -16,6 +16,7 @@ struct TubePodApp: App {
         .commands {
             PlaybackCommands()
             NavigationCommands()
+            FeedCommands()
         }
     }
 }
@@ -91,6 +92,31 @@ struct NavigationCommands: Commands {
                 }
             }
             .keyboardShortcut("m", modifiers: .command)
+        }
+    }
+}
+
+// MARK: - Feed Commands (T050)
+
+struct FeedCommands: Commands {
+    var body: some Commands {
+        CommandMenu("Feed") {
+            Button("Trending") {
+                Task { @MainActor in
+                    AppState.shared.selectedFeedType = .trending
+                }
+            }
+            .keyboardShortcut("1", modifiers: .command)
+
+            Button("Subscriptions") {
+                Task { @MainActor in
+                    // Only switch if signed in
+                    if AuthService.shared.authState.isSignedIn {
+                        AppState.shared.selectedFeedType = .subscriptions
+                    }
+                }
+            }
+            .keyboardShortcut("2", modifiers: .command)
         }
     }
 }

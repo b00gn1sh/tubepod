@@ -20,13 +20,17 @@ public struct AuthState: Equatable, Sendable {
     /// User's display name
     public var userName: String?
 
+    /// User's Google profile picture URL
+    public var avatarURL: URL?
+
     public init(
         isSignedIn: Bool = false,
         accessToken: String? = nil,
         refreshToken: String? = nil,
         expiresAt: Date? = nil,
         userEmail: String? = nil,
-        userName: String? = nil
+        userName: String? = nil,
+        avatarURL: URL? = nil
     ) {
         self.isSignedIn = isSignedIn
         self.accessToken = accessToken
@@ -34,6 +38,7 @@ public struct AuthState: Equatable, Sendable {
         self.expiresAt = expiresAt
         self.userEmail = userEmail
         self.userName = userName
+        self.avatarURL = avatarURL
     }
 
     /// Whether the access token is expired or about to expire

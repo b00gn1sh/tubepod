@@ -158,35 +158,283 @@ public final class YouTubeAPIService: ObservableObject {
     }
 
     /// Fetch trending/popular videos (requires API key)
+    /// Supports pagination to fetch up to 100 videos (T032)
     public func fetchTrendingVideos(maxResults: Int = 25) async throws -> [Video] {
         guard let apiKey = apiKey, !apiKey.isEmpty else {
             throw YouTubeAPIError.noAPIKey
         }
 
-        var components = URLComponents(string: "https://www.googleapis.com/youtube/v3/videos")!
+        var allVideos: [Video] = []
+        var pageToken: String? = nil
+        let maxPerPage = min(maxResults, 50) // API max is 50 per request
+        var remaining = maxResults
+
+        repeat {
+            var components = URLComponents(string: "https://www.googleapis.com/youtube/v3/videos")!
+            var queryItems = [
+                URLQueryItem(name: "part", value: "snippet,contentDetails,statistics"),
+                URLQueryItem(name: "chart", value: "mostPopular"),
+                URLQueryItem(name: "regionCode", value: "US"),
+                URLQueryItem(name: "maxResults", value: String(min(remaining, maxPerPage))),
+                URLQueryItem(name: "key", value: apiKey)
+            ]
+
+            if let token = pageToken {
+                queryItems.append(URLQueryItem(name: "pageToken", value: token))
+            }
+
+            components.queryItems = queryItems
+
+            let (data, response) = try await session.data(from: components.url!)
+
+            guard let httpResponse = response as? HTTPURLResponse else {
+                throw YouTubeAPIError.networkError(underlying: nil)
+            }
+
+            if httpResponse.statusCode == 403 {
+                throw YouTubeAPIError.quotaExceeded
+            }
+
+            guard httpResponse.statusCode == 200 else {
+                throw YouTubeAPIError.networkError(underlying: nil)
+            }
+
+            let result = try JSONDecoder().decode(TrendingVideoListResponse.self, from: data)
+            allVideos.append(contentsOf: result.items.map { Video(from: $0) })
+
+            pageToken = result.nextPageToken
+            remaining -= result.items.count
+
+        } while pageToken != nil && remaining > 0
+
+        return allVideos
+    }
+
+    // MARK: - Subscription Feed (T029-T031)
+
+    /// Fetch user's subscribed channels (requires OAuth access token)
+    /// - Parameter accessToken: Valid OAuth 2.0 access token
+    /// - Returns: List of subscriptions with channel info
+    public func fetchSubscriptions(accessToken: String) async throws -> [Subscription] {
+        var allSubscriptions: [Subscription] = []
+        var pageToken: String? = nil
+
+        repeat {
+            var components = URLComponents(string: "https://www.googleapis.com/youtube/v3/subscriptions")!
+            var queryItems = [
+                URLQueryItem(name: "part", value: "snippet"),
+                URLQueryItem(name: "mine", value: "true"),
+                URLQueryItem(name: "maxResults", value: "50")
+            ]
+
+            if let token = pageToken {
+                queryItems.append(URLQueryItem(name: "pageToken", value: token))
+            }
+
+            components.queryItems = queryItems
+
+            var request = URLRequest(url: components.url!)
+            request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+
+            let (data, response) = try await session.data(for: request)
+
+            guard let httpResponse = response as? HTTPURLResponse else {
+                throw YouTubeAPIError.networkError(underlying: nil)
+            }
+
+            if httpResponse.statusCode == 401 {
+                throw YouTubeAPIError.notAuthenticated
+            }
+
+            if httpResponse.statusCode == 403 {
+                throw YouTubeAPIError.quotaExceeded
+            }
+
+            guard httpResponse.statusCode == 200 else {
+                throw YouTubeAPIError.networkError(underlying: nil)
+            }
+
+            let result = try JSONDecoder().decode(SubscriptionsListResponse.self, from: data)
+
+            let subscriptions = result.items.map { item in
+                Subscription(
+                    id: item.id,
+                    channelId: item.snippet.resourceId.channelId,
+                    channelName: item.snippet.title,
+                    thumbnailURL: URL(string: item.snippet.thumbnails.medium?.url ?? item.snippet.thumbnails.defaultThumbnail?.url ?? "")
+                )
+            }
+
+            allSubscriptions.append(contentsOf: subscriptions)
+            pageToken = result.nextPageToken
+
+        } while pageToken != nil
+
+        return allSubscriptions
+    }
+
+    /// Fetch recent uploads from a channel's uploads playlist
+    /// - Parameters:
+    ///   - channelId: The channel ID (UC...) - will be converted to uploads playlist ID (UU...)
+    ///   - accessToken: Valid OAuth 2.0 access token
+    ///   - maxResults: Maximum number of videos to fetch (default 10)
+    /// - Returns: List of videos from the channel
+    public func fetchChannelUploads(channelId: String, accessToken: String, maxResults: Int = 10) async throws -> [Video] {
+        // Convert channel ID to uploads playlist ID (UC... -> UU...)
+        let uploadsPlaylistId = channelId.replacingOccurrences(of: "UC", with: "UU")
+
+        var components = URLComponents(string: "https://www.googleapis.com/youtube/v3/playlistItems")!
         components.queryItems = [
-            URLQueryItem(name: "part", value: "snippet,contentDetails,statistics"),
-            URLQueryItem(name: "chart", value: "mostPopular"),
-            URLQueryItem(name: "regionCode", value: "US"),
-            URLQueryItem(name: "maxResults", value: String(maxResults)),
-            URLQueryItem(name: "key", value: apiKey)
+            URLQueryItem(name: "part", value: "snippet,contentDetails"),
+            URLQueryItem(name: "playlistId", value: uploadsPlaylistId),
+            URLQueryItem(name: "maxResults", value: String(maxResults))
         ]
 
-        let (data, response) = try await session.data(from: components.url!)
+        var request = URLRequest(url: components.url!)
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
 
-        guard let httpResponse = response as? HTTPURLResponse,
-              httpResponse.statusCode == 200 else {
+        let (data, response) = try await session.data(for: request)
+
+        guard let httpResponse = response as? HTTPURLResponse else {
             throw YouTubeAPIError.networkError(underlying: nil)
         }
 
-        let result = try JSONDecoder().decode(VideoListResponse.self, from: data)
-        return result.items.map { Video(from: $0) }
+        if httpResponse.statusCode == 401 {
+            throw YouTubeAPIError.notAuthenticated
+        }
+
+        if httpResponse.statusCode == 403 {
+            throw YouTubeAPIError.quotaExceeded
+        }
+
+        if httpResponse.statusCode == 404 {
+            // Channel may not have uploads playlist or playlist is empty
+            return []
+        }
+
+        guard httpResponse.statusCode == 200 else {
+            throw YouTubeAPIError.networkError(underlying: nil)
+        }
+
+        let result = try JSONDecoder().decode(PlaylistItemsResponse.self, from: data)
+
+        return result.items.compactMap { item -> Video? in
+            // Skip deleted/private videos
+            guard item.snippet.title != "Deleted video" && item.snippet.title != "Private video" else {
+                return nil
+            }
+
+            let publishedAt: Date?
+            if let videoPublishedAt = item.contentDetails?.videoPublishedAt {
+                publishedAt = ISO8601DateFormatter().date(from: videoPublishedAt)
+            } else {
+                publishedAt = ISO8601DateFormatter().date(from: item.snippet.publishedAt)
+            }
+
+            return Video(
+                id: item.snippet.resourceId.videoId,
+                title: item.snippet.title,
+                channelName: item.snippet.channelTitle,
+                channelId: item.snippet.channelId,
+                duration: nil, // Playlist items don't include duration
+                viewCount: nil,
+                publishedAt: publishedAt,
+                thumbnailURL: URL(string: item.snippet.thumbnails.medium?.url ?? item.snippet.thumbnails.defaultThumbnail?.url ?? "")
+            )
+        }
+    }
+
+    /// Fetch subscription feed by aggregating videos from all subscribed channels
+    /// Fetches videos in parallel for better performance
+    /// - Parameters:
+    ///   - subscriptions: List of user's subscriptions
+    ///   - accessToken: Valid OAuth 2.0 access token
+    ///   - videosPerChannel: Number of videos to fetch per channel (default 5)
+    /// - Returns: SubscriptionFeed with aggregated videos sorted by publish date
+    public func fetchSubscriptionFeed(
+        subscriptions: [Subscription],
+        accessToken: String,
+        videosPerChannel: Int = 5
+    ) async throws -> SubscriptionFeed {
+        // Fetch videos from all channels in parallel
+        let videos = try await withThrowingTaskGroup(of: [Video].self) { group in
+            for subscription in subscriptions {
+                group.addTask {
+                    do {
+                        return try await self.fetchChannelUploads(
+                            channelId: subscription.channelId,
+                            accessToken: accessToken,
+                            maxResults: videosPerChannel
+                        )
+                    } catch {
+                        // Log error but continue with other channels
+                        print("Failed to fetch uploads for \(subscription.channelName): \(error)")
+                        return []
+                    }
+                }
+            }
+
+            var allVideos: [Video] = []
+            for try await channelVideos in group {
+                allVideos.append(contentsOf: channelVideos)
+            }
+            return allVideos
+        }
+
+        // Sort by publish date (newest first), handling nil dates
+        let sortedVideos = videos.sorted { video1, video2 in
+            guard let date1 = video1.publishedAt else { return false }
+            guard let date2 = video2.publishedAt else { return true }
+            return date1 > date2
+        }
+
+        return SubscriptionFeed(
+            videos: sortedVideos,
+            subscriptions: subscriptions,
+            lastRefreshed: Date(),
+            isRefreshing: false,
+            errorMessage: nil
+        )
     }
 
     // MARK: - Cache Management
 
     public func clearCache() {
         cache.removeAll()
+    }
+
+    /// Clear subscription feed cache
+    public func clearSubscriptionCache() {
+        subscriptionFeedCache = nil
+    }
+
+    // MARK: - Subscription Feed Cache (T033)
+
+    private var subscriptionFeedCache: CachedSubscriptionFeed?
+
+    /// Fetch subscription feed with caching (30-minute TTL)
+    public func fetchSubscriptionFeedCached(
+        subscriptions: [Subscription],
+        accessToken: String,
+        forceRefresh: Bool = false
+    ) async throws -> SubscriptionFeed {
+        // Return cached feed if valid and not forcing refresh
+        if !forceRefresh,
+           let cached = subscriptionFeedCache,
+           !cached.isExpired {
+            return cached.feed
+        }
+
+        // Fetch fresh feed
+        let feed = try await fetchSubscriptionFeed(
+            subscriptions: subscriptions,
+            accessToken: accessToken
+        )
+
+        // Cache the result
+        subscriptionFeedCache = CachedSubscriptionFeed(feed: feed)
+
+        return feed
     }
 }
 
@@ -283,6 +531,13 @@ private struct VideoListResponse: Decodable {
     let items: [VideoItem]
 }
 
+/// Video list response with pagination support (for trending videos - T032)
+private struct TrendingVideoListResponse: Decodable {
+    let items: [VideoItem]
+    let nextPageToken: String?
+    let pageInfo: PageInfo?
+}
+
 private struct VideoItem: Decodable {
     let id: String
     let snippet: VideoSnippet
@@ -345,6 +600,68 @@ private struct SearchSnippet: Decodable {
     let thumbnails: Thumbnails
 }
 
+// MARK: - Subscriptions API Response Models (T027)
+
+/// Response from subscriptions.list API endpoint
+private struct SubscriptionsListResponse: Decodable {
+    let items: [SubscriptionItem]
+    let nextPageToken: String?
+    let pageInfo: PageInfo?
+}
+
+private struct SubscriptionItem: Decodable {
+    let id: String
+    let snippet: SubscriptionSnippet
+}
+
+private struct SubscriptionSnippet: Decodable {
+    let title: String
+    let resourceId: ResourceId
+    let thumbnails: Thumbnails
+}
+
+private struct ResourceId: Decodable {
+    let channelId: String
+}
+
+private struct PageInfo: Decodable {
+    let totalResults: Int
+    let resultsPerPage: Int
+}
+
+// MARK: - Playlist Items API Response Models (T028)
+
+/// Response from playlistItems.list API endpoint
+private struct PlaylistItemsResponse: Decodable {
+    let items: [PlaylistItem]
+    let nextPageToken: String?
+    let pageInfo: PageInfo?
+}
+
+private struct PlaylistItem: Decodable {
+    let id: String
+    let snippet: PlaylistItemSnippet
+    let contentDetails: PlaylistItemContentDetails?
+}
+
+private struct PlaylistItemSnippet: Decodable {
+    let title: String
+    let channelTitle: String
+    let channelId: String
+    let publishedAt: String
+    let thumbnails: Thumbnails
+    let resourceId: PlaylistResourceId
+}
+
+private struct PlaylistResourceId: Decodable {
+    let videoId: String
+}
+
+private struct PlaylistItemContentDetails: Decodable {
+    let videoId: String
+    let videoPublishedAt: String?
+}
+
 // MARK: - Video Initialization from API Response
 
 extension Video {
@@ -402,6 +719,20 @@ private struct CachedVideo {
 
     var isExpired: Bool {
         Date().timeIntervalSince(timestamp) > 3600 // 1 hour
+    }
+}
+
+private struct CachedSubscriptionFeed {
+    let feed: SubscriptionFeed
+    let timestamp: Date
+
+    init(feed: SubscriptionFeed) {
+        self.feed = feed
+        self.timestamp = Date()
+    }
+
+    var isExpired: Bool {
+        Date().timeIntervalSince(timestamp) > 1800 // 30 minutes
     }
 }
 

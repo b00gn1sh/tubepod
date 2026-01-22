@@ -37,6 +37,27 @@ public final class AppState: ObservableObject {
         }
     }
 
+    // MARK: - Feed State (T010, T037 - YouTube Login)
+
+    /// Currently selected feed type (Trending or Subscriptions)
+    @Published public var selectedFeedType: FeedType = .trending {
+        didSet {
+            UserDefaults.standard.set(selectedFeedType.rawValue, forKey: "TubePod_SelectedFeedType")
+        }
+    }
+
+    /// Aggregated subscription feed (videos from subscribed channels)
+    @Published public var subscriptionFeed: SubscriptionFeed = .empty
+
+    /// Trending videos feed
+    @Published public var trendingVideos: [Video] = []
+
+    /// Whether trending feed is currently loading
+    @Published public var isTrendingLoading: Bool = false
+
+    /// Error message for feed loading failures
+    @Published public var feedErrorMessage: String?
+
     /// Shared singleton instance
     public static let shared = AppState()
 
@@ -45,6 +66,12 @@ public final class AppState: ObservableObject {
         self.mainWindowConfig = PreferencesManager.shared.loadMainWindowConfig()
         self.miniPlayerConfig = PreferencesManager.shared.loadMiniPlayerConfig()
         self.currentURL = URL(string: "https://www.youtube.com")
+
+        // Restore selected feed type
+        if let savedFeed = UserDefaults.standard.string(forKey: "TubePod_SelectedFeedType"),
+           let feedType = FeedType(rawValue: savedFeed) {
+            self.selectedFeedType = feedType
+        }
     }
 
     // MARK: - Navigation

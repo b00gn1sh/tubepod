@@ -36,3 +36,17 @@ INFOPLIST_KEY_WKAppBoundDomains = youtube.com www.youtube.com accounts.google.co
 
 // Allow arbitrary loads in web content for YouTube
 INFOPLIST_KEY_NSAppTransportSecurity_NSAllowsArbitraryLoadsInWebContent = YES
+
+// ==========================================
+// OAuth Configuration (T001 - YouTube Login)
+// ==========================================
+// Custom Info.plist for URL scheme is at TubePod/Info.plist
+INFOPLIST_FILE = TubePod/Info.plist
+GENERATE_INFOPLIST_FILE = NO
+
+// Google OAuth reversed client ID for URL scheme
+// Format: com.googleusercontent.apps.{YOUR_CLIENT_ID_PREFIX}
+// Example: If your client ID is "123456789-abcdef.apps.googleusercontent.com"
+//          then set this to "com.googleusercontent.apps.123456789-abcdef"
+// IMPORTANT: Replace this with your actual reversed client ID from Google Cloud Console
+GOOGLE_REVERSED_CLIENT_ID = com.googleusercontent.apps.822016022616-cf1dvk3vca07f86e83vi0u2i7nec9qfv
